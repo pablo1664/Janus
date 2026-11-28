@@ -441,8 +441,15 @@ it has learnt them itself; replaced earlier - within about 5 s of its
 start, or of a reload whose lesson didn't come -, it exits at once, and
 the new one starts with empty tables and learns them from a remote peer
 after its resync timeout (5 s, measured on 3.4.7 and 3.4.9). janusd's
-reload waits for the running process to have learnt (up to 11 s, #701);
-members reloaded together would still leave no one to teach the
+reload waits for the running process to have learnt (up to 11 s, #701),
+when that process can teach the new one - the same peer: janusd's
+loopback section, a node's own before it joins or after it leaves, and
+the cluster's are bound apart - and shares every table the new
+configuration does: a finished lesson counts as the whole section's, so
+a table the old process didn't have would stay empty but for the
+updates that follow - a joining member's bootstrap process, which has
+no table, is replaced at once and the new one learns from the others.
+Members reloaded together would still leave no one to teach the
 others. `ClusterStatus.tables_learnt` (the
 peers section's resync flags) says when; a member with no peer up has no
 one to learn from and the apply goes on, journaled. The same wait follows

@@ -259,7 +259,8 @@ reloads HAProxy, which reads it as it starts. Before the next member,
 the member's stick tables are learnt back from its peers when its
 HAProxy may have reloaded (a reloaded HAProxy learns them from the
 process it replaces - the node waits until that one has learnt them
-itself - or, when it couldn't, from a peer about 5 seconds later:
+itself, when it can teach the new one every table it shares - or,
+when it couldn't, from a peer about 5 seconds later:
 members reloaded together would lose them). The
 first failure stops it:
 the members before run the new version, the others the one they ran,

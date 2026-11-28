@@ -187,6 +187,11 @@ type process struct {
 	// hands its listeners over only to a process that would open them
 	// the same.
 	listen string
+	// peer is the PeersSection peer it started as (peersOf: the section's
+	// bind and the local peer's name; "" none or unknown): a reload waits
+	// for its stick tables only when the next process is the same peer,
+	// the only one it can teach (waitLearnt).
+	peer string
 }
 
 // StartError is a start or reload HAProxy refused although its
@@ -375,14 +380,22 @@ func (m *Manager) startLocked(wait bool) error {
 	if m.Handover != "" {
 		listen = listenFingerprint(args)
 	}
+	var tables []string
+	peer := ""
+	if m.PeersSection != "" {
+		tables, peer = peersOf(args, m.PeersSection)
+	}
 	prev := m.cur
 	old := m.previousPID()
 	reload := old > 0
 	handover := false
 	if reload {
 		// The running process teaches the next one its stick tables only
-		// once it has learnt them itself (#701).
-		m.waitLearnt()
+		// once it has learnt them itself (#701): waited for when it can -
+		// started by this Manager as the same peer.
+		if peer != "" && prev != nil && !prev.exited() && prev.cmd.Process.Pid == old && prev.peer == peer {
+			m.waitLearnt(tables)
+		}
 		// Handed over only what the new process would open the same: a
 		// reload that changes a listener (its address, backlog, threads,
 		// somaxconn...) opens new ones, its configuration applied - and
@@ -418,7 +431,7 @@ func (m *Manager) startLocked(wait bool) error {
 	// Every started process is waited on, including the ones a later
 	// seamless reload (-sf) replaces - otherwise each would stay a zombie
 	// under janusd for as long as it runs.
-	p := &process{cmd: cmd, started: time.Now(), done: make(chan struct{}), output: output, handedOver: handover, listen: listen}
+	p := &process{cmd: cmd, started: time.Now(), done: make(chan struct{}), output: output, handedOver: handover, listen: listen, peer: peer}
 	go func() {
 		p.err = cmd.Wait()
 		close(p.done) // before taking mu: Stop holds it while waiting on done
