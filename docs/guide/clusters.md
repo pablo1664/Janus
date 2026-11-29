@@ -261,7 +261,9 @@ HAProxy may have reloaded (a reloaded HAProxy learns them from the
 process it replaces - the node waits until that one has learnt them
 itself, when it can teach the new one every table it shares - or,
 when it couldn't, from a peer about 5 seconds later:
-members reloaded together would lose them). The
+members reloaded together would lose them; until it has learnt them,
+the new HAProxy sends the other members nothing, so what it counted
+before its lesson can't overwrite their counts). The
 first failure stops it:
 the members before run the new version, the others the one they ran,
 and the cluster says which. Going back is applying an older version.
