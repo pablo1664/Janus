@@ -78,6 +78,9 @@ type fakeMember struct {
 	// netcfg: its network configuration; nil: its member address,
 	// static, on "lan" (fakeNetwork).
 	netcfg *janusv1alpha1.NetworkConfig
+	// leases: what DHCP gave its interfaces, by name; an interface left
+	// out holds its member address (NetworkStatus).
+	leases map[string]string
 }
 
 // clusterFake answers the cluster engine for every node, and keeps what
@@ -1505,6 +1508,9 @@ func (f *clusterFake) NetworkStatus(_ context.Context, m clusters.Member) (*janu
 		is := &janusv1alpha1.NetworkInterfaceStatus{Name: i.GetName(), Kind: "physical", Mac: i.GetMac(), Mode: i.GetMode(), Addresses: i.GetAddresses()}
 		if i.GetMode() == janusv1alpha1.AddressingMode_ADDRESSING_MODE_DHCP {
 			is.Addresses = []string{m.Address + "/24"}
+			if l := f.node(m).leases[i.GetName()]; l != "" {
+				is.Addresses = []string{l}
+			}
 		}
 		st.Interfaces = append(st.Interfaces, is)
 	}
