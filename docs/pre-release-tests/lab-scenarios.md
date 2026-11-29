@@ -487,6 +487,9 @@ through `janusctl` along the way, its counts compared with the requests
 | Undrained the moment it answers | the backup drained through the Controller, rebooted (kexec three times, the firmware three times), undrained through the Controller as soon as its janusd answers - its port polled every 0.1 s, then `janusctl version` (which waits for a node instead of failing); on the previous release's Controller first (since v2026.10.31) | each first undrain's outcome and error, how long after the API answered it was sent |
 | Back on its old slot | the cluster updated in place to the other release; the first member's VM destroyed and started again the moment its janusd answers on the new slot (its one boot try taken, not yet confirmed), so init reverts it (since v2026.10.31) | init's revert line, when the Controller's journal says reverted, that the update stops before the next member, both members' slots after |
 | A table keyed on a string | since v2026.11.27: in the same version, a second table `type string len 32` tracked on a request header; the load sends 24 keys - 16 short, 6 longer than 32 characters, 2 equal in their first 32 - through the update in place | each member's keys and counts of both tables, compared member to member and with `wrk`'s requests; the long keys cut to 32 |
+| Close reloads of a member | since v2026.11.28 (#701, #731): `wrk` with `Connection: close` and the string keys from the build box on the VIP and straight on node 01 (so it counts all along); both members' two tables read in parallel every ~0.35 s; node 01's HAProxy stopped and started (a fresh process - `service restart` is a reload), then 11 `haproxy reload` 3 s apart, the first 0 to 4 s after the start; or the same 11 reloads of a HAProxy running for minutes. On the release, then on the pre-release after the update in place | every fall of a key's count per member - a dip (back within 3 s) or a reset (it stays low) -, both members at once or not; the increments missing per table (`wrk`'s completed requests against what each table's sum gained, read before and after the load); janusd's lines about the tables and each reload's length; handovers, probes |
+| A member that joins | since v2026.11.28 (#734): a temporary machine of the members' schematic (another is refused), keepalived on the VIP's instance at the lowest priority, added under the same load, the three nodes' tables read all along | the time; its janusd line at its first version (no wait: "the running process doesn't share …"); its first sample's keys and counts against the others'; the three tables at the end; probes, `wrk` |
+| Leaving and back at once | since v2026.11.28: that member removed, added again 5 s later, under the load | each call's time; whether its reload into the cluster's section waited; when its entry drain ended; its table back; its VRRP state every 0.4 s while drained and out (a departing member becoming master is what to look for), the router's MAC for the VIP and the anycast routes |
 | Deleted | | time; the nodes on their own - each with a ring of its own -, the lab's configuration put back |
 | The page | the Clusters list and the cluster's tabs with these data | both themes, axe, console errors, failed requests |
 
@@ -1591,6 +1594,25 @@ releases' binaries on the build box); a configuration with one of them
 (a `resolvers` section) applied on the release, checked to serve, then
 the update through the page as above.
 
+### The Update page following the health check
+
+Since v2026.11.28 (#730, the page waits for janusd's decision): on the
+longterm machine, rolled back to a release whose HAProxy accepts a
+setting the pre-release's refuses, a configuration with it applied and
+serving; then the update through the node page in headless Chromium,
+"Revert automatically" as the page has it, the page's notices and
+toasts logged as they change with their times, the node's version and
+slot polled every 0.5 s, its events after (`janusd.started`,
+`haproxy.restart_failed`, `bootcommit.reverted`). Measured: when the
+page says it waits for HAProxy and shows HAProxy's error, how soon it
+follows the revert, when the "didn't hold" toast comes against the old
+release's `janusd.started`; then the page opened later in both themes
+(the notice's slot, release, time and error), hidden, reloaded (it
+stays hidden). Then updates that hold - firmware and kexec - with the
+time of the "Updated to … HAProxy answered healthy" toast against
+`bootcommit.confirmed` (it must come after), and the notice gone once
+the node has moved.
+
 ### A certificate bound with a server name
 
 Since v2026.11.27 (HAProxy keeps a certificate's settings when `add
@@ -2033,3 +2055,16 @@ ran:
   over `h2c` on the VIP; `ucheck-api OUT NODE…`: each node page's
   update check; `abrun89 N`: `cpuab` and an `h2run` round alternating
   versions on node 01 (v2026.11.27).
+- `cseries NAME [N] [INTERVAL]`: a cluster member's close reloads
+  (`DELAY=` the first reload's seconds after the fresh start,
+  `SKIPSTART=1` without it) with `ksample SECONDS OUT [TABLES]` reading
+  both members' tables in parallel and `kanalyze SAMPLE` telling dips
+  from resets; `cstep NAME SECS 'CMD'`: a cluster step under load with
+  the tables of three nodes, the router and a member's VRRP state
+  sampled; `cluster-lab add|remove|recycle`; `new-machine` with
+  `NOBACKEND=1`; `keys.lua` now keeps `-H`'s headers (`wrk.format`
+  replaced them: `Connection: close` was lost); `pupd NAME NODE
+  FACTORYFILE`: a node updated through its page (`KEXEC=1`), `upage`
+  following the new toasts (`NOERRBREAK=1`); `unotice NAME NODE-ID`:
+  the "didn't hold" notice in both themes (`HIDE=1`: hidden, then the
+  page reloaded); `abrun90 N` (v2026.11.28).
