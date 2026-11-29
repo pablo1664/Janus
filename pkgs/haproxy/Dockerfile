@@ -160,6 +160,16 @@ ARG AWSLC_VERSION
 ARG ZLIB_VERSION
 COPY --from=fetch-haproxy /src/haproxy-${HAPROXY_VERSION} /src/haproxy-${HAPROXY_VERSION}
 WORKDIR /src/haproxy-${HAPROXY_VERSION}
+COPY patches/ /patches/
+# Janus's own patches (patches/README.md), the branch's, in order: one
+# that no longer applies exactly - or that a release already carries -
+# fails the build, the cue to drop or rebase it.
+RUN branch="$(echo "${HAPROXY_VERSION}" | cut -d. -f1,2)" \
+    && for p in /patches/"$branch"/*.patch; do \
+        [ -e "$p" ] || continue; \
+        echo "applying $p"; \
+        patch -p1 --forward --fuzz=0 < "$p"; \
+    done
 RUN make -j"$(nproc)" TARGET=linux-musl \
     USE_OPENSSL_AWSLC=1 SSL_INC=/opt/aws-lc/include SSL_LIB=/opt/aws-lc/lib \
     USE_ZLIB=1 ZLIB_INC=/opt/zlib/include ZLIB_LIB=/opt/zlib/lib \
@@ -218,6 +228,16 @@ FROM deps-arm64 AS build-arm64
 ARG HAPROXY_VERSION
 COPY --from=fetch-haproxy /src/haproxy-${HAPROXY_VERSION} /src/haproxy-${HAPROXY_VERSION}
 WORKDIR /src/haproxy-${HAPROXY_VERSION}
+COPY patches/ /patches/
+# Janus's own patches (patches/README.md), the branch's, in order: one
+# that no longer applies exactly - or that a release already carries -
+# fails the build, the cue to drop or rebase it.
+RUN branch="$(echo "${HAPROXY_VERSION}" | cut -d. -f1,2)" \
+    && for p in /patches/"$branch"/*.patch; do \
+        [ -e "$p" ] || continue; \
+        echo "applying $p"; \
+        patch -p1 --forward --fuzz=0 < "$p"; \
+    done
 RUN make -j"$(nproc)" TARGET=linux-musl CC=aarch64-linux-musl-gcc \
     USE_OPENSSL_AWSLC=1 SSL_INC="${SYSROOT}/include" SSL_LIB="${SYSROOT}/lib" \
     USE_ZLIB=1 USE_PTHREAD_PSHARED=1 USE_PROMEX=1 \

@@ -93,6 +93,12 @@ patch must apply exactly: a release that no longer takes one (or already
 carries it) fails to build, and its bump is listed under the status
 issue's **Not proposed** - drop or rebase the patch.
 
+HAProxy's branches are built the same way with Janus's own patches
+([`pkgs/haproxy/patches/`](../pkgs/haproxy/patches/README.md), one
+directory per branch, each patch meant for upstream): a bump whose
+tarball no longer takes one - or already carries it - fails to build;
+drop or rebase the patch in that bump's pull request.
+
 Adding a HAProxy branch (a new LTS): its pins in `versions.mk` (`make
 upstream-bump` can't add a variable - write them by hand after checking
 the sha256 like a bump does), the branch first in `HAPROXY_BRANCHES` with

@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -231,6 +233,122 @@ func TestReloadToAnotherPeerDoesntWait(t *testing.T) {
 	}
 }
 
+// TestReloadPushesNothingBeforeItsLesson is the second cause of #701: a
+// new process serves at once, so the keys it counts before the old
+// process's lesson arrives start from zero - and HAProxy pushed those
+// small values to the remote peers right away, over theirs. A remote
+// peer counting the same key meanwhile pushed its bump of the small
+// value back, over the lesson: the key reset for good on every member
+// (v2026.11.28's lab campaign; pkgs/haproxy/patches). With the patch, a
+// process pushes nothing before its resync is finished: b never sees
+// a's key below what it was before the reloads. a's table holds 50000
+// entries so that its lesson takes a while, and a's key k is hit on new
+// connections all through the reloads.
+func TestReloadPushesNothingBeforeItsLesson(t *testing.T) {
+	bin, _ := filepath.Abs("../../build/haproxy")
+	if _, err := os.Stat(bin); err != nil {
+		t.Skip("build/haproxy not built (make haproxy-build)")
+	}
+	if testing.Short() {
+		t.Skip("about 20 s of HAProxy resyncs")
+	}
+	a, b := newMember(t, bin, "a"), newMember(t, bin, "b")
+	a.m.PeersSection = "janus"
+	a.peersWith(t, b)
+	b.peersWith(t, a)
+	for _, x := range []*member{a, b} {
+		if errs, err := x.m.Apply([]byte(x.config())); err != nil {
+			t.Fatalf("Apply %s: %v %v", x.name, err, errs)
+		}
+	}
+	t.Cleanup(func() {
+		_ = a.m.Stop(10 * time.Second)
+		_ = b.m.Stop(10 * time.Second)
+	})
+	const entries = 50000
+	for i := 0; i < entries; i += 100 {
+		var cmd strings.Builder
+		for j := i; j < i+100; j++ {
+			fmt.Fprintf(&cmd, "set table st key c%d data.http_req_cnt 1;", j)
+		}
+		if _, err := a.m.statsCommand(cmd.String()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}, Timeout: 2 * time.Second}
+	hit := func() {
+		req, _ := http.NewRequest("GET", fmt.Sprintf("http://127.0.0.1:%d/", a.front), nil)
+		req.Header.Set("x-key", "k")
+		if resp, err := client.Do(req); err == nil {
+			resp.Body.Close()
+		}
+	}
+	for range 200 {
+		hit()
+	}
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		s, err := a.m.ShowPeersSection("janus")
+		if err == nil && s.Learnt && b.count() == 200 && b.used() == entries+1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("b never had a's %d entries and k=200 (k=%d, %d entries)", entries, b.count(), b.used())
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	var lowest atomic.Int64
+	lowest.Store(200)
+	const hitters = 4
+	wg.Add(hitters + 1)
+	for range hitters { // a's key, hit through the reloads
+		go func() {
+			defer wg.Done()
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+					hit()
+				}
+			}
+		}()
+	}
+	go func() { // b's view of it
+		defer wg.Done()
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			if n := b.count(); n >= 0 && int64(n) < lowest.Load() {
+				lowest.Store(int64(n))
+			}
+			time.Sleep(2 * time.Millisecond)
+		}
+	}()
+	// Five reloads: one shows the unpatched HAProxy's push about two
+	// times out of three (the new process may get its lesson before it
+	// counts); three caught it in 3 tests of 4 on the build box.
+	time.Sleep(200 * time.Millisecond)
+	for range 5 {
+		if err := a.m.Reload(); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(1500 * time.Millisecond)
+	}
+	close(stop)
+	wg.Wait()
+	t.Logf("b's k: lowest %d during a's reloads, %d after", lowest.Load(), b.count())
+	if lowest.Load() < 200 {
+		t.Errorf("b saw a's key at %d during a's reloads, below the 200 it had: a new process pushed what it counted before its lesson", lowest.Load())
+	}
+}
+
 // TestPeersOf reads, from HAProxy's -f files, the tables shared in a peers
 // section and which peer of it the process is.
 func TestPeersOf(t *testing.T) {
@@ -339,7 +457,7 @@ frontend f
     http-request track-sc0 req.hdr(x-key) table st
     http-request return status 200
 backend st
-    stick-table type string len 32 size 1k expire 1h store http_req_cnt peers janus
+    stick-table type string len 32 size 100k expire 1h store http_req_cnt peers janus
 `, x.m.StatsSocketPath, x.front)
 }
 
@@ -358,9 +476,29 @@ frontend f
 `, x.m.StatsSocketPath, x.front)
 }
 
+// used is the number of entries in x's table, -1 when unknown.
+func (x *member) used() int {
+	out, err := x.m.statsCommand("show table")
+	if err != nil {
+		return -1
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		if !strings.Contains(line, "table: st,") {
+			continue
+		}
+		if i := strings.Index(line, "used:"); i >= 0 {
+			var n int
+			if _, err := fmt.Sscanf(line[i:], "used:%d", &n); err == nil {
+				return n
+			}
+		}
+	}
+	return -1
+}
+
 // count is key k's http_req_cnt in x's table, -1 without it.
 func (x *member) count() int {
-	out, err := x.m.statsCommand("show table st")
+	out, err := x.m.statsCommand("show table st key k")
 	if err != nil {
 		return -1
 	}

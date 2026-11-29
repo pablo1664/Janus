@@ -449,8 +449,10 @@ configuration does: a finished lesson counts as the whole section's, so
 a table the old process didn't have would stay empty but for the
 updates that follow - a joining member's bootstrap process, which has
 no table, is replaced at once and the new one learns from the others.
-Members reloaded together would still leave no one to teach the
-others. `ClusterStatus.tables_learnt` (the
+And the new process pushes nothing to the other members before its
+lesson (Janus's HAProxy patch, see "Lifecycle" below). Members reloaded
+together would still leave no one to teach the others.
+`ClusterStatus.tables_learnt` (the
 peers section's resync flags) says when; a member with no peer up has no
 one to learn from and the apply goes on, journaled. The same wait follows
 each member whose composition changes when one joins or leaves. A
@@ -925,10 +927,20 @@ peers janus
   other members' until a key's count was reset everywhere). Under
   traffic the new process serves from the moment it takes the
   listeners: a key it counts before the lesson arrives starts from
-  zero for that moment, its value pushed to the others until the
-  lesson overwrites it - a dip of a fraction of a second, and those
-  increments lost (on the build box, 20 to 80 per key and reload at
-  11,500 to 23,000 new connections a second on that key). A member
+  zero for that moment, until the lesson overwrites it - a dip of a
+  fraction of a second on that member, and those increments lost (on
+  the build box, 20 to 80 per key and reload at 11,500 to 23,000 new
+  connections a second on that key). **Janus's HAProxy pushes nothing
+  before its resync is finished** (`pkgs/haproxy/patches`, all three
+  branches): upstream's pushed those first small values to the remote
+  peers at once, and a member counting the same key meanwhile - an
+  active/active cluster, a VIP that moved, a few anycast requests of
+  that client - pushed its bump of the small value back over the
+  lesson: the key reset for good on every member (#701 again, 3 of 66
+  reloads in v2026.11.28's lab campaign, with no janusd wait involved).
+  Counts of a key that two members serve at the same time stay
+  approximate either way: peers replicate a counter's value, the last
+  one written wins. A member
   whose HAProxy
   restarts, or whose node reboots, requests a **full resync** from a
   remote peer as soon as it connects: it is back with full tables
