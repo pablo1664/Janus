@@ -64,6 +64,18 @@ func (m *movingNodes) ApplyNetwork(_ context.Context, node *store.Node, st *stor
 				at = p.Addr().String()
 			}
 		}
+		// Reached at an interface's lease that stays DHCP's: still there,
+		// as nodeproxy's confirmation tries that address first.
+		m.f.mu.Lock()
+		if fm := m.f.nodes[node.Name]; fm != nil && i.GetMode() == janusv1alpha1.AddressingMode_ADDRESSING_MODE_DHCP {
+			if l := fm.leases[i.GetName()]; l != "" && strings.HasPrefix(l, host+"/") {
+				at = host
+			}
+		}
+		m.f.mu.Unlock()
+	}
+	if at == "" {
+		at = host
 	}
 	if err := st.SetAddress(node.ID, net.JoinHostPort(at, port)); err != nil {
 		return err
@@ -107,6 +119,31 @@ func (m *movingNodes) Shutdown(_ context.Context, node *store.Node) error {
 
 func (m *movingNodes) Info(context.Context, *store.Node) (*nodeproxy.NodeInfo, error) {
 	return &nodeproxy.NodeInfo{}, nil
+}
+
+// NetworkStatus: node's configuration's interfaces, a DHCP one holding
+// its lease (fakeMember.leases) or, without one, the address the
+// Controller reaches it at.
+func (m *movingNodes) NetworkStatus(_ context.Context, node *store.Node) (*janusv1alpha1.NetworkStatusResponse, error) {
+	m.f.mu.Lock()
+	defer m.f.mu.Unlock()
+	fm := m.f.nodes[node.Name]
+	if fm == nil || fm.netcfg == nil {
+		return nil, errors.New("not configured by this test")
+	}
+	host, _, _ := net.SplitHostPort(node.Addr())
+	st := &janusv1alpha1.NetworkStatusResponse{Managed: true}
+	for _, i := range fm.netcfg.GetInterfaces() {
+		is := &janusv1alpha1.NetworkInterfaceStatus{Name: i.GetName(), Kind: "physical", Mac: i.GetMac(), Mode: i.GetMode(), Addresses: i.GetAddresses()}
+		if i.GetMode() == janusv1alpha1.AddressingMode_ADDRESSING_MODE_DHCP {
+			is.Addresses = []string{host + "/24"}
+			if l := fm.leases[i.GetName()]; l != "" {
+				is.Addresses = []string{l}
+			}
+		}
+		st.Interfaces = append(st.Interfaces, is)
+	}
+	return st, nil
 }
 
 func useMovingNodes(t *testing.T, f *clusterFake) *movingNodes {
@@ -532,6 +569,169 @@ func TestClusterRecycleKeepingAddress(t *testing.T) {
 	}
 }
 
+// #737: a machine registering by DHCP on a management interface, its
+// member address static on another one, recycled keeping that address.
+// The new machine joins on its temporary address there - not where it
+// registered -, takes the member's address over on that interface, and
+// its management interface stays DHCP's. Before, it joined on its
+// management lease, and the takeover put the member's address on the
+// management interface: its lease lost, the move unconfirmable, the
+// node back on its own two minutes later (v2026.11.28's lab).
+func TestClusterRecycleKeepingAnotherInterfacesAddress(t *testing.T) {
+	a, fake := newTestApp(t)
+	h := addTrustedHypervisor(t, a)
+	image := append([]byte("QFI\xfb\x00\x00\x00\x03"), make([]byte, 4096)...)
+	sum := sha256.Sum256(image)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(image) }))
+	defer srv.Close()
+	st, err := clusters.Open(a.dataDir, testSealer{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.clusters = newClusterEngine(a, st)
+	f := &clusterFake{nodes: map[string]*fakeMember{}, fail: map[string]error{}, unreach: map[[2]string]bool{}, byAddr: map[string]string{}, silent: map[string]bool{}, notAfter: time.Now().Add(clusters.MemberValidity)}
+	a.clusters.Nodes = f
+	t.Cleanup(a.clusters.wait)
+	useMovingNodes(t, f).cutShutdown = true
+	a.clusters.Release = func(ctx context.Context, m clusters.Member) error {
+		err := a.releaseMember(ctx, m)
+		f.mu.Lock()
+		f.silent[clusters.APIAddress(m)] = true
+		f.mu.Unlock()
+		return err
+	}
+	register := func(id, name, addr string) *machines.Machine {
+		t.Helper()
+		waitPhase(t, a, id, machines.PhaseRegistering)
+		path := filepath.Join(t.TempDir(), "cidata.iso")
+		if err := os.WriteFile(path, fake.ciData, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		ci, err := nocloud.Read(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.mu.Lock()
+		f.byAddr[addr] = name
+		f.mu.Unlock()
+		req := registration(t, name, ci.RegistrationToken)
+		req.Address = addr
+		if rec := call(t, a.handleRegister, "POST", "/register", "/register", req); rec.Code != http.StatusCreated {
+			t.Fatalf("register %s: %d %s", name, rec.Code, rec.Body)
+		}
+		m := waitPhase(t, a, id, machines.PhaseReady)
+		if err := a.store.SetFleet(m.NodeID); err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	// mgmt by DHCP (lease, where it registers), front static (cidr).
+	configure := func(m *machines.Machine, name, lease, front string) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if f.nodes[name] == nil {
+			f.nodes[name] = &fakeMember{schematic: "s1", healthy: true, cfg: []byte("global # " + name + "\n"), files: map[string][]byte{}, secret: map[string]bool{}, modules: map[string][]byte{}}
+		}
+		f.nodes[name].leases = map[string]string{"mgmt": lease}
+		f.nodes[name].netcfg = &janusv1alpha1.NetworkConfig{Interfaces: []*janusv1alpha1.NetworkInterface{
+			{Name: "mgmt", Mac: m.Spec.NICs[0].MAC, Mode: janusv1alpha1.AddressingMode_ADDRESSING_MODE_DHCP},
+			{Name: "front", Mac: m.Spec.NICs[1].MAC, Mode: janusv1alpha1.AddressingMode_ADDRESSING_MODE_STATIC, Addresses: []string{front}, Gateway: "10.0.0.254"},
+		}}
+	}
+	machine := func(name, lease, front string) *machines.Machine {
+		t.Helper()
+		rec := call(t, a.handleMachineCreate, "POST", "/api/machines", "POST /api/machines", machines.Spec{
+			Name: name, HypervisorID: h.ID,
+			Image: &machines.ImageSource{URL: srv.URL + "/janus-kvm.qcow2", SHA256: hex.EncodeToString(sum[:])},
+			NICs: []machines.NIC{
+				{Network: "lab-mgmt", Name: "mgmt", Mode: "dhcp"},
+				{Network: "lab-mgmt", Name: "front", Mode: "static", Addresses: []string{front}, Gateway: "10.0.0.254"},
+			},
+		})
+		var v machineView
+		_ = json.Unmarshal(rec.Body.Bytes(), &v)
+		m, _ := a.machines.Get(v.ID)
+		configure(m, name, lease, front)
+		return register(v.ID, name, strings.Split(lease, "/")[0]+":9505")
+	}
+	lb1, lb2 := machine("lb-1", "10.0.1.11/24", "10.0.0.11/24"), machine("lb-2", "10.0.1.12/24", "10.0.0.12/24")
+	c, err := a.clusters.Store.Create("edge", 0, []string{"haproxy", "files"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, _ = a.clusters.Store.Update(c.ID, func(c *clusters.Cluster) error {
+		c.Members = []clusters.Member{
+			{NodeID: lb1.NodeID, Name: "lb-1", Address: "10.0.0.11", API: "10.0.1.11:9505"},
+			{NodeID: lb2.NodeID, Name: "lb-2", Address: "10.0.0.12", API: "10.0.1.12:9505"},
+		}
+		c.SecretsFrom = "lb-1"
+		return nil
+	})
+	ctx := context.Background()
+	if err := a.clusters.Create(ctx, c.ID, "lb-1", "admin"); err != nil {
+		t.Fatal(err)
+	}
+
+	done := make(chan error, 1)
+	go func() {
+		done <- a.recycle(ctx, c.ID, recycleRequest{Members: []string{"lb-1"}, TemporaryAddress: "10.0.0.30/24"}, "admin")
+	}()
+	var repl *machines.Machine
+	deadline := time.Now().Add(10 * time.Second)
+	for repl == nil && time.Now().Before(deadline) {
+		for _, m := range a.machines.List() {
+			if m.Spec.Name == "edge-1" {
+				repl = m
+			}
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if repl == nil {
+		t.Fatal("no new machine made")
+	}
+	if n := repl.Spec.NICs; n[0].Mode != "dhcp" || n[1].Mode != "static" || strings.Join(n[1].Addresses, " ") != "10.0.0.30/24" {
+		t.Errorf("the new machine's interfaces: %+v", n)
+	}
+	configure(repl, "edge-1", "10.0.1.13/24", "10.0.0.30/24")
+	register(repl.ID, "edge-1", "10.0.1.13:9505")
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	cur, _ := a.clusters.Store.Get(c.ID)
+	if m := cur.Member("edge-1"); cur.Member("lb-1") != nil || m == nil || m.Address != "10.0.0.11" || m.API != "10.0.1.13:9505" {
+		t.Errorf("members after: %+v", cur.Members)
+	}
+	journal := ""
+	for _, e := range a.clusters.Store.Entries(c.ID, 100) {
+		journal += e.Message + "\n"
+	}
+	if !strings.Contains(journal, "joins drained on 10.0.0.30") {
+		t.Errorf("edge-1 didn't join on its temporary address - the journal: %s", journal)
+	}
+	f.mu.Lock()
+	cfg := proto.Clone(f.nodes["edge-1"].netcfg).(*janusv1alpha1.NetworkConfig)
+	f.mu.Unlock()
+	var mgmt, front *janusv1alpha1.NetworkInterface
+	for _, i := range cfg.GetInterfaces() {
+		switch i.GetName() {
+		case "mgmt":
+			mgmt = i
+		case "front":
+			front = i
+		}
+	}
+	if mgmt == nil || mgmt.GetMode() != janusv1alpha1.AddressingMode_ADDRESSING_MODE_DHCP || len(mgmt.GetAddresses()) != 0 {
+		t.Errorf("edge-1's management interface after the takeover: %v", mgmt)
+	}
+	if front == nil || strings.Join(front.GetAddresses(), " ") != "10.0.0.11/24" || front.GetGateway() != "10.0.0.254" {
+		t.Errorf("edge-1's front interface after the takeover: %v", front)
+	}
+	repl, _ = a.machines.Get(repl.ID)
+	if n, ok := a.store.Get(repl.NodeID); !ok || n.Addr() != "10.0.1.13:9505" {
+		t.Errorf("the Controller doesn't reach edge-1 where it registered: %v", n)
+	}
+}
+
 // A clone taking its member's address over: the interface holding it on
 // the temporary address until then, the others as cloneSpec makes them.
 func TestCloneTakingOver(t *testing.T) {
@@ -539,24 +739,24 @@ func TestCloneTakingOver(t *testing.T) {
 		{Name: "mgmt", Mode: "dhcp", MAC: "52:54:00:00:00:01"},
 		{Name: "lan", Mode: "static", MAC: "52:54:00:00:00:02", Addresses: []string{"192.0.2.11/24"}, Gateway: "192.0.2.1"},
 	}}
-	s, err := cloneTakingOver(old, "edge-1", "", "192.0.2.11", "192.0.2.30/24")
-	if err != nil || s.NICs[1].Addresses[0] != "192.0.2.30/24" || s.NICs[1].Gateway != "192.0.2.1" || s.NICs[1].MAC != "" || old.NICs[1].Addresses[0] != "192.0.2.11/24" {
-		t.Errorf("clone: %+v %v (old %+v)", s, err, old)
+	s, nic, err := cloneTakingOver(old, "edge-1", "", "192.0.2.11", "192.0.2.30/24")
+	if err != nil || nic != 1 || s.NICs[1].Addresses[0] != "192.0.2.30/24" || s.NICs[1].Gateway != "192.0.2.1" || s.NICs[1].MAC != "" || old.NICs[1].Addresses[0] != "192.0.2.11/24" {
+		t.Errorf("clone: %+v, interface %d, %v (old %+v)", s, nic, err, old)
 	}
-	if s, err := cloneTakingOver(old, "edge-1", "", "192.0.2.11", "DHCP"); err != nil || s.NICs[1].Mode != "dhcp" || s.NICs[1].Addresses != nil || s.NICs[1].Gateway != "" {
-		t.Errorf("on DHCP: %+v %v", s.NICs, err)
+	if s, nic, err := cloneTakingOver(old, "edge-1", "", "192.0.2.11", "DHCP"); err != nil || nic != 1 || s.NICs[1].Mode != "dhcp" || s.NICs[1].Addresses != nil || s.NICs[1].Gateway != "" {
+		t.Errorf("on DHCP: %+v, interface %d, %v", s.NICs, nic, err)
 	}
-	if _, err := cloneTakingOver(old, "edge-1", "", "192.0.2.11", ""); err == nil || !strings.Contains(err.Error(), "temporary address") {
+	if _, _, err := cloneTakingOver(old, "edge-1", "", "192.0.2.11", ""); err == nil || !strings.Contains(err.Error(), "temporary address") {
 		t.Errorf("no temporary address: %v", err)
 	}
-	if _, err := cloneTakingOver(old, "edge-1", "", "192.0.2.11", "192.0.2.11/24"); err == nil {
+	if _, _, err := cloneTakingOver(old, "edge-1", "", "192.0.2.11", "192.0.2.11/24"); err == nil {
 		t.Error("the member's own address as the temporary one")
 	}
-	if _, err := cloneTakingOver(old, "edge-1", "", "192.0.2.99", "192.0.2.30/24"); err == nil || !strings.Contains(err.Error(), "isn't a static one") {
+	if _, _, err := cloneTakingOver(old, "edge-1", "", "192.0.2.99", "192.0.2.30/24"); err == nil || !strings.Contains(err.Error(), "isn't a static one") {
 		t.Errorf("an address DHCP gave: %v", err)
 	}
 	old.NICs = append(old.NICs, machines.NIC{Name: "back", Mode: "static", Addresses: []string{"10.9.0.11/24"}})
-	if _, err := cloneTakingOver(old, "edge-1", "", "192.0.2.11", "192.0.2.30/24"); err == nil || !strings.Contains(err.Error(), "back") {
+	if _, _, err := cloneTakingOver(old, "edge-1", "", "192.0.2.11", "192.0.2.30/24"); err == nil || !strings.Contains(err.Error(), "back") {
 		t.Errorf("another static interface: %v", err)
 	}
 }

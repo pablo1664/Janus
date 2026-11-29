@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"net/netip"
 	"slices"
@@ -107,8 +108,9 @@ func cloneKeeping(old machines.Spec, name, version string, keep int) (machines.S
 
 // cloneTakingOver is cloneSpec for a new machine that takes its member's
 // address addr over: the interface holding it gets temporary instead -
-// an address in CIDR form, or "dhcp" - until the member has left.
-func cloneTakingOver(old machines.Spec, name, version, addr, temporary string) (machines.Spec, error) {
+// an address in CIDR form, or "dhcp" - until the member has left. nic is
+// that interface's index: where the new machine joins the cluster.
+func cloneTakingOver(old machines.Spec, name, version, addr, temporary string) (spec machines.Spec, nic int, err error) {
 	tmp := old
 	tmp.NICs = slices.Clone(old.NICs)
 	found := -1
@@ -119,21 +121,118 @@ func cloneTakingOver(old machines.Spec, name, version, addr, temporary string) (
 		found = i
 		switch {
 		case temporary == "":
-			return machines.Spec{}, fmt.Errorf("its interface %s has a static address a new machine can't take while it runs: give it a temporary address (CIDR, or dhcp) until then", n.Name)
+			return machines.Spec{}, -1, fmt.Errorf("its interface %s has a static address a new machine can't take while it runs: give it a temporary address (CIDR, or dhcp) until then", n.Name)
 		case strings.EqualFold(temporary, "dhcp"):
 			n.Mode, n.Addresses, n.Gateway = "dhcp", nil, ""
 		default:
 			if addressIs(temporary, addr) {
-				return machines.Spec{}, fmt.Errorf("the temporary address %s is %s's own: the new machine runs beside it until it leaves", temporary, old.Name)
+				return machines.Spec{}, -1, fmt.Errorf("the temporary address %s is %s's own: the new machine runs beside it until it leaves", temporary, old.Name)
 			}
 			n.Addresses = []string{temporary}
 		}
 		tmp.NICs[i] = n
 	}
 	if found < 0 {
-		return machines.Spec{}, fmt.Errorf("its address %s isn't a static one of its machine's interfaces: there's no address to take over", addr)
+		return machines.Spec{}, -1, fmt.Errorf("its address %s isn't a static one of its machine's interfaces: there's no address to take over", addr)
 	}
-	return cloneKeeping(tmp, name, version, found)
+	spec, err = cloneKeeping(tmp, name, version, found)
+	return spec, found, err
+}
+
+// memberNIC is the index, in machine m's spec, of the interface member
+// old's address is on: a static one holding it, else the one its node
+// reports it on (DHCP's), matched by MAC; -1 when that can't be told - a
+// node that doesn't answer, say.
+func (a *app) memberNIC(ctx context.Context, m *machines.Machine, old clusters.Member) int {
+	for i, n := range m.Spec.NICs {
+		if n.Mode == "static" && slices.ContainsFunc(n.Addresses, func(c string) bool { return addressIs(c, old.Address) }) {
+			return i
+		}
+	}
+	node, ok := a.store.Get(old.NodeID)
+	if !ok {
+		return -1
+	}
+	sctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	st, err := nodes.NetworkStatus(sctx, node)
+	if err != nil {
+		return -1
+	}
+	for _, iface := range st.GetInterfaces() {
+		if !slices.ContainsFunc(iface.GetAddresses(), func(c string) bool { return addressIs(c, old.Address) }) {
+			continue
+		}
+		for i, n := range m.Spec.NICs {
+			if (n.MAC != "" && strings.EqualFold(n.MAC, iface.GetMac())) || (n.MAC == "" && n.Name == iface.GetName()) {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
+// addressOn is where new machine id's node joins its cluster: its
+// address on its interface nic, of address like's family - the spec's
+// static one, else the lease DHCP gave it there, read from the node by
+// the interface's MAC. Not where it registered (#737: a machine
+// registering on its management interface by DHCP joined there, and
+// taking its member's address over put that on the management
+// interface).
+func (a *app) addressOn(ctx context.Context, id string, node *store.Node, nic int, like string) (string, error) {
+	m, ok := a.machines.Get(id)
+	if !ok || nic < 0 || nic >= len(m.Spec.NICs) {
+		return "", errors.New("its interface is gone")
+	}
+	n := m.Spec.NICs[nic]
+	l, err := netip.ParseAddr(like)
+	if err != nil {
+		return "", fmt.Errorf("%q isn't an IP address", like)
+	}
+	family := func(c string) (string, bool) {
+		p, err := netip.ParsePrefix(c)
+		if err != nil || !p.Addr().IsGlobalUnicast() || p.Addr().Unmap().Is4() != l.Unmap().Is4() {
+			return "", false
+		}
+		return p.Addr().String(), true
+	}
+	if n.Mode == "static" {
+		for _, c := range n.Addresses {
+			if ip, ok := family(c); ok {
+				return ip, nil
+			}
+		}
+		return "", fmt.Errorf("its interface %s has no address of %s's family", n.Name, like)
+	}
+	deadline := time.Now().Add(time.Minute)
+	for {
+		sctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		st, err := nodes.NetworkStatus(sctx, node)
+		cancel()
+		if err == nil {
+			for _, iface := range st.GetInterfaces() {
+				if (n.MAC != "" && !strings.EqualFold(n.MAC, iface.GetMac())) || (n.MAC == "" && n.Name != iface.GetName()) {
+					continue
+				}
+				for _, c := range iface.GetAddresses() {
+					if ip, ok := family(c); ok {
+						return ip, nil
+					}
+				}
+			}
+		}
+		if time.Now().After(deadline) {
+			if err != nil {
+				return "", fmt.Errorf("its interface %s's address: %v", n.Name, err)
+			}
+			return "", fmt.Errorf("its interface %s has no address from DHCP after a minute", n.Name)
+		}
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-time.After(2 * time.Second):
+		}
+	}
 }
 
 // addressIs reports whether cidr (192.0.2.11/24) is the address ip.
@@ -323,13 +422,19 @@ func (a *app) recycle(ctx context.Context, id string, req recycleRequest, actor 
 			}
 			var spec machines.Spec
 			var err error
+			nic := -1 // the new machine's interface its member address is on
 			if req.keepAddress() {
-				spec, err = cloneTakingOver(oldMachine.Spec, a.recycleName(c), req.Version, old.Address, req.TemporaryAddress)
+				spec, nic, err = cloneTakingOver(oldMachine.Spec, a.recycleName(c), req.Version, old.Address, req.TemporaryAddress)
 			} else if spec, err = cloneSpec(oldMachine.Spec, a.recycleName(c), req.Version); err != nil {
 				err = fmt.Errorf("%v: keep its address - the new machine on a temporary address until it leaves -, or give its replacement", err)
 			}
 			if err != nil {
 				return fmt.Errorf("%s: %v", name, err)
+			}
+			if nic < 0 {
+				// Not taking an address over: the interface old's address
+				// is on, its replacement's member address on the same one.
+				nic = a.memberNIC(ctx, oldMachine, *old)
 			}
 			if c.Placement != nil {
 				hv, warnings, err := a.recycleHypervisor(ctx, c, name, spec)
@@ -350,7 +455,21 @@ func (a *app) recycle(ctx context.Context, id string, req recycleRequest, actor 
 				a.destroyMachine(created.ID)
 				return fmt.Errorf("%s's replacement %s: %v - destroyed", name, spec.Name, err)
 			}
-			if repl, err = a.member(clusterMemberRequest{NodeID: n.ID, Name: spec.Name}); err != nil {
+			mreq := clusterMemberRequest{NodeID: n.ID, Name: spec.Name}
+			if nic >= 0 {
+				// Its member address where old's is: on the same interface,
+				// not where it registered (#737).
+				if mreq.Address, err = a.addressOn(ctx, created.ID, n, nic, old.Address); err != nil {
+					a.destroyMachine(created.ID)
+					return fmt.Errorf("%s's replacement %s: %v - destroyed", name, spec.Name, err)
+				}
+				if host, _, _ := net.SplitHostPort(n.Addr()); old.API != "" && host != mreq.Address {
+					// old's API isn't on its member address: its
+					// replacement's where the Controller reaches it.
+					mreq.API = n.Addr()
+				}
+			}
+			if repl, err = a.member(mreq); err != nil {
 				a.destroyMachine(created.ID)
 				return fmt.Errorf("%s's replacement %s: %v - destroyed", name, spec.Name, err)
 			}
@@ -454,7 +573,7 @@ func (a *app) checkRecycle(ctx context.Context, c *clusters.Cluster, req recycle
 			if mach := a.machineOf(old.NodeID); mach != nil {
 				var err error
 				if req.keepAddress() {
-					_, err = cloneTakingOver(mach.Spec, name, req.Version, old.Address, req.TemporaryAddress)
+					_, _, err = cloneTakingOver(mach.Spec, name, req.Version, old.Address, req.TemporaryAddress)
 				} else if _, err = cloneSpec(mach.Spec, name, req.Version); err != nil {
 					err = fmt.Errorf("%v: keep its address - the new machine on a temporary address until it leaves -, or give its replacement", err)
 				}

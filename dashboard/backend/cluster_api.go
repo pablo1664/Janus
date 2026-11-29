@@ -467,6 +467,15 @@ func (a *app) handleClusterMemberAdd(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "a member is named "+m.Name+" already")
 		return
 	}
+	// What the add would refuse before touching anything, said by the
+	// request: a refusal left nothing to fix in the cluster (#740).
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	err = a.clusters.CheckAddMember(ctx, c.ID, m)
+	cancel()
+	if err != nil {
+		writeError(w, http.StatusConflict, err.Error())
+		return
+	}
 	actor := requestPrincipal(r).User
 	a.runCluster(w, c, "adding "+m.Name, actor, func(ctx context.Context) error { return a.clusters.AddMember(ctx, c.ID, m, actor) })
 }

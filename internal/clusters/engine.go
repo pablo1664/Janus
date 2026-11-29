@@ -613,6 +613,39 @@ func (e *Engine) AddMember(ctx context.Context, id string, m Member, actor strin
 	return e.addMember(ctx, id, m, actor, false, false)
 }
 
+// CheckAddMember reports why m can't join cluster id - what AddMember
+// refuses before anything is touched (the version's templates, another
+// image, an HAProxy that doesn't answer, a member of another cluster,
+// members that don't reach each other) -, for an API to answer at once
+// rather than leave it as the cluster's error, from a background job
+// (#740: a machine of another image refused, its refusal the cluster's
+// only problem 13 minutes later).
+func (e *Engine) CheckAddMember(ctx context.Context, id string, m Member) error {
+	c, ok := e.Store.Get(id)
+	if !ok {
+		return ErrNotFound
+	}
+	return e.canAdd(ctx, c, m, false)
+}
+
+// canAdd is what addMember checks before touching anything: the
+// cluster's version renders for m - its templates' variables -, and
+// check; newImage lets m run another image.
+func (e *Engine) canAdd(ctx context.Context, c *Cluster, m Member, newImage bool) error {
+	probe := *c
+	probe.Members = append(slices.Clone(c.Members), m)
+	if c.Desired > 0 {
+		v, err := e.Store.Version(c.ID, c.Desired)
+		if err != nil {
+			return err
+		}
+		if _, err := Render(v, &probe, m.Name); err != nil {
+			return fmt.Errorf("%s can't run version %d: %v - give it the variables the version's templates use", m.Name, c.Desired, err)
+		}
+	}
+	return e.check(ctx, &probe, []Member{m}, newImage)
+}
+
 // addMember is AddMember; drained: m is drained as soon as it's a member
 // (a replacement, out of service until the member it replaces leaves);
 // newImage: m may run another image.
@@ -621,20 +654,7 @@ func (e *Engine) addMember(ctx context.Context, id string, m Member, actor strin
 	if !ok {
 		return ErrNotFound
 	}
-	probe := *c
-	probe.Members = append(slices.Clone(c.Members), m)
-	// The cluster's version must render for it - its templates' variables
-	// - before anything is touched.
-	if c.Desired > 0 {
-		v, err := e.Store.Version(id, c.Desired)
-		if err != nil {
-			return err
-		}
-		if _, err := Render(v, &probe, m.Name); err != nil {
-			return fmt.Errorf("%s can't run version %d: %v - give it the variables the version's templates use", m.Name, c.Desired, err)
-		}
-	}
-	if err := e.check(ctx, &probe, []Member{m}, newImage); err != nil {
+	if err := e.canAdd(ctx, c, m, newImage); err != nil {
 		return err
 	}
 	c, err := e.Store.Update(id, func(c *Cluster) error {

@@ -418,7 +418,11 @@ and the member the secrets come from. Through the API:
 
 - `POST /api/clusters/{id}/members` `{"node_id": ..., "name": ..., "address": ...}`:
   checked, given its certificate, the others told, the secrets pulled,
-  the cluster's version applied.
+  the cluster's version applied. What the check refuses - another image,
+  a version whose templates need variables it hasn't, an HAProxy that
+  doesn't answer, a member of another cluster, members that don't reach
+  each other - is answered by the request itself (409), the cluster
+  unchanged.
 - `DELETE /api/clusters/{id}/members/{name}`: drained first - its virtual
   IPs and routes move to the others -, out of the cluster, the others
   told. `?force=true` for a node that doesn't answer any more. The node
@@ -701,7 +705,10 @@ machine needs **a temporary address** on the member's network until
 then - `temporary_address`, in CIDR form, or `dhcp` -; one is enough for
 several members, each giving it back as it takes its member's. Only the
 interface holding the member's address moves: a machine with another
-static interface is recycled into a node you name. The newcomer has its
+static interface is recycled into a node you name. The newcomer joins
+on that interface's temporary address, not where it registers - a
+management interface by DHCP keeps its lease, and the Controller keeps
+reaching the node there. The newcomer has its
 own MAC - two machines can't share one while both run -; its
 announcement updates the neighbours' entries for the address.
 
