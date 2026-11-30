@@ -76,6 +76,10 @@ wait_for() { # wait_for SECONDS WHAT COMMAND...: polls COMMAND every second
 check() { # check DESCRIPTION PATTERN TEXT
   grep -Eq -- "$2" <<<"$3" || fail "$1 (no match for $2 in: $3)"
 }
+# said LINE: the Controller's log has LINE. The Controller logs an order
+# once the node's install call has returned, a moment after the node shows
+# the certificate valid: poll it (wait_for), never grep it once.
+said() { grep -qF -- "$1" "$WORKDIR/dash.log"; }
 
 # --- Pebble, on the host: HTTP-01 validated on lb-2's port 80 -------------
 not_before="$(date -u -d '-1 hour' +%Y%m%d%H%M%SZ)"
@@ -265,7 +269,7 @@ issued_on() { echo | openssl s_client -connect "127.0.0.1:$((BASE + 10 * $1 + 3)
 pulled() { [ -n "$(issued_on 1)" ] && [ "$(issued_on 1)" = "$(issued_on 2)" ]; }
 wait_for 60 "lb-2 serving lb-1's certificate" pulled
 check "Pebble issued it" "issuer=.*Pebble" "$(issued_on 1)"
-grep -q "lets encrypt: node lb-1, certificate site: ordered and installed" "$WORKDIR/dash.log" || fail "the Controller doesn't say it ordered for lb-1"
+wait_for 10 "the Controller saying it ordered for lb-1" said "lets encrypt: node lb-1, certificate site: ordered and installed"
 if grep -q "lets encrypt: node lb-2, certificate" "$WORKDIR/dash.log"; then fail "the Controller ordered for lb-2, a follower: $(grep 'node lb-2' "$WORKDIR/dash.log")"; fi
 paths="$(api POST "/api/clusters/$CID/letsencrypt/check-path" '{}')" || fail "check-path"
 check "the way tried on both members" '"member": ?"lb-2"' "$paths"
@@ -284,7 +288,7 @@ renewed="$(api POST "/api/clusters/$CID/letsencrypt/renew" '{"names": ["site"]}'
 check "the renewal asked of lb-2" '"site"' "$renewed"
 new_on_2() { [ -n "$(issued_on 2)" ] && [ "$(issued_on 2)" != "$before" ]; }
 wait_for 180 "the Controller ordering for lb-2, the new orderer" new_on_2
-grep -q "lets encrypt: node lb-2, certificate site: ordered and installed" "$WORKDIR/dash.log" || fail "the Controller doesn't say it ordered for lb-2"
+wait_for 10 "the Controller saying it ordered for lb-2" said "lets encrypt: node lb-2, certificate site: ordered and installed"
 api POST "/api/clusters/$CID/check" >/dev/null || fail "check"
 wait_for 60 "lb-1 serving lb-2's certificate" pulled
 echo "  ok: lb-2 the orderer - still ordered by the Controller, which ordered its renewal; lb-1 follows and pulled it"
@@ -313,7 +317,7 @@ renewed="$(api POST "/api/clusters/$CID/letsencrypt/renew" '{"names": ["other"]}
 check "the renewal asked of lb-2" '"other"' "$renewed"
 other_valid() { ctl 2 haproxy acme status | grep -Eq '^other +valid'; }
 wait_for 60 "the Controller ordering other at once after the cluster's Renew - not at its next attempt" other_valid
-grep -q "lets encrypt: node lb-2, certificate other: ordered and installed" "$WORKDIR/dash.log" || fail "the Controller doesn't say it ordered other for lb-2"
+wait_for 10 "the Controller saying it ordered other for lb-2" said "lets encrypt: node lb-2, certificate other: ordered and installed"
 echo "  ok: an order the policy refused waits; the rule added, the cluster's Renew had the Controller order it at once"
 
 for i in $NODES; do
