@@ -355,7 +355,7 @@
 #
 # Automatically generated file; DO NOT EDIT (by hand - regenerate it with
 # make kernel-menuconfig or make kernel-config-refresh, KERNEL_TRACK=<track>).
-# Linux/x86_64 6.18.65 Kernel Configuration
+# Linux/x86_64 6.18.66 Kernel Configuration
 #
 CONFIG_CC_VERSION_TEXT="gcc (Debian 14.2.0-19) 14.2.0"
 CONFIG_CC_IS_GCC=y
@@ -604,9 +604,14 @@ CONFIG_KEXEC_CORE=y
 # CONFIG_KEXEC is not set
 CONFIG_KEXEC_FILE=y
 # CONFIG_KEXEC_SIG is not set
-# CONFIG_KEXEC_HANDOVER is not set
 # CONFIG_CRASH_DUMP is not set
 # end of Kexec and crash features
+
+#
+# Live Update and Kexec HandOver
+#
+# CONFIG_KEXEC_HANDOVER is not set
+# end of Live Update and Kexec HandOver
 # end of General setup
 
 CONFIG_64BIT=y
