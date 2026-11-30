@@ -3257,6 +3257,7 @@ include/net/netfilter/nf_nat_helper.h
 include/net/netfilter/nf_nat_masquerade.h
 include/net/netfilter/nf_nat_redirect.h
 include/net/netfilter/nf_queue.h
+include/net/netfilter/nf_recursion.h
 include/net/netfilter/nf_reject.h
 include/net/netfilter/nf_socket.h
 include/net/netfilter/nf_synproxy.h
