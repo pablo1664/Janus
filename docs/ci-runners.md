@@ -90,15 +90,19 @@ finds nothing).
 ## Runner machines
 
 `janus-runner01` and `janus-runner02` are unprivileged LXC containers,
-each on its own Proxmox host; `janus-runner03` is a laptop running
-Debian 13 itself. Each machine runs several runner instances - one job
-each - named `<machine>`, `<machine>-2`, `<machine>-3`...
+each on its own Proxmox host. Each machine runs several runner
+instances - one job each - named `<machine>`, `<machine>-2`,
+`<machine>-3`...
 
 | Machine | Instances | Labels | Size |
 |---|---|---|---|
 | `janus-runner01` | 5 | `docker`, `janus`, `janus-publish` | 12 cores, 24 GB, 64 GB disk |
 | `janus-runner02` | 2 | `docker`, `janus`, `janus-publish` | 8 cores, 12 GB, 64 GB disk |
-| `janus-runner03` | 5 | `docker`, `janus`, `janus-publish` | 8 cores / 16 threads, 32 GB, 3.6 TB disk |
+
+Seven instances for the ten jobs image-build starts at once (nine
+tests and `docs-screenshots`): three of them wait for a free instance,
+so a full run takes longer than the 26 minutes measured above with
+twelve.
 
 **Instances on a machine never share a port.** Each instance's `.env`
 (next to its `config.sh`) sets `JANUS_TEST_PORT_OFFSET` - 0, 2000, 4000,
@@ -146,8 +150,7 @@ At most 20 GiB on the 64-71 GB containers (the kernel tracks, the HAProxy
 branches, the toolchains and the extensions fit), and the collector
 also starts when less than 10 GiB of the disk is free - the guard that
 matters: BuildKit counts the cap on the cache's own records, not what
-they share, so `docker system df` can show a few GB more. At most
-100 GiB on `janus-runner03`, collected below 50 GiB free. **`defaultMaxUsedSpace`, not `defaultKeepStorage`**:
+they share, so `docker system df` can show a few GB more. **`defaultMaxUsedSpace`, not `defaultKeepStorage`**:
 Docker 29 reads the older `defaultKeepStorage` as space it always
 *keeps* (`docker buildx inspect` shows it as "Reserved Space"), never as
 a cap - with only that, the cache grew past it until the disk was full:
@@ -164,6 +167,13 @@ The first `janus-runner02`, a container on a host whose memory flipped
 bits, ran test jobs only until 2026-10-06. The current one was set up
 from scratch on 2026-10-11, in a new container on another host - nothing
 copied from the old one - with its own publishing key.
+
+`janus-runner03`, a laptop running Debian 13 itself (8 cores / 16
+threads, 32 GB, five instances, `janus-publish`), ran jobs from
+2026-10-06 until 2026-11-30, when it was needed for other work: its
+runners were removed from GitHub, its key from the aptly server
+(`check-key` from it now gets "Permission denied"), and the runner
+user, its key and the Docker caches from the machine.
 
 ### Switching a runner machine off
 
@@ -240,7 +250,8 @@ Inside the container:
   (`root` in `kvm` too);
 - check: `su - actions-runner -c 'python3 -c "import os; os.open(\"/dev/kvm\", os.O_RDWR)"'`.
 
-A physical machine (`janus-runner03`, a laptop) needs no container:
+A physical machine (`janus-runner03`, a laptop, until 2026-11-30)
+needs no container:
 Debian 13 installed on it - a desktop doesn't hurt - with the CPU's
 virtualization (SVM / VT-x) on in the firmware, so `/dev/kvm` and
 `/dev/net/tun` are simply there. Then:
@@ -346,7 +357,7 @@ apt-publish-test` runs it all in a container:
 ```sh
 scp -r packaging/apt apt.int.sw-servers.net:
 ssh -t apt.int.sw-servers.net sudo ./apt/setup-server.sh \
-  "$(cat janus-runner01.pub)" "$(cat janus-runner02.pub)" "$(cat janus-runner03.pub)"
+  "$(cat janus-runner01.pub)" "$(cat janus-runner02.pub)"
 ```
 
 The keys it is given replace every key accepted before: a new
