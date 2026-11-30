@@ -15,10 +15,10 @@
 # sha256sums.asc (Kernel.org checksum autosigner,
 # B8868C80BA62A1FFFAF5FDA9632D3A06589DA6B1), which agree. Every track is
 # built with kernel/patches/ applied - its README says which and why.
-KERNEL_LONGTERM_VERSION := 6.18.65
-KERNEL_LONGTERM_SHA256  := c92606f956f09dc50b5a0e2af9e86763fce27ada1647de97f8d1ac8cfc95801d
-KERNEL_STABLE_VERSION   := 7.3.6
-KERNEL_STABLE_SHA256    := 8183d475a76a0faffa92d6cd500af421f589dfd0300a0f1060bb875e11d45723
+KERNEL_LONGTERM_VERSION := 6.18.66
+KERNEL_LONGTERM_SHA256  := ec20b4abccab56c0656ae93aa869d650b3436edb6a88cf557b66fb44911811a9
+KERNEL_STABLE_VERSION   := 7.3.7
+KERNEL_STABLE_SHA256    := c4cbb90c12f90d59e49320b9ab0b5e7b7de0c15dd56ede5bc0c81ba16b30e59d
 
 # HAProxy, one pin per LTS branch an image can be built with (variants.mk,
 # haproxy.org). HAProxy doesn't sign its tarballs: sha256 as published by
@@ -152,8 +152,8 @@ DOCKER_COMPOSE_SHA256_ARM64 := e169103deb35aa6633a78eca0a2a0658275d573dd689a33c8
 # Checked against these, from tofu_<version>_SHA256SUMS, whose signature
 # by OpenTofu's key E3E6 E43D 84CB 852E ADB0 051D 0C0A F313 E5FD 9F80
 # was checked when pinning.
-OPENTOFU_VERSION      := 1.13.10
-OPENTOFU_SHA256_AMD64 := f606b6117ee03177374806d56d580bde7b512aff69f86d2b9f3148dced4ca375
+OPENTOFU_VERSION      := 1.13.11
+OPENTOFU_SHA256_AMD64 := a1a6709a90d0e83a8ad8108df9a1aeec7e9d33127670e5a4ccbe244125a79e44
 
 # Pebble, Let's Encrypt's ACME test server, and its DNS test server: the
 # CA hack/qemu-acme-test.sh issues certificates from (go install'ed at
