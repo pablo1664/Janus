@@ -104,8 +104,8 @@ QEMU_SHA256  := 5a8289c7940dc77d3873c81a6c29ba3afe1446fc9d36e77fa1658cdbecb84b22
 # disabled from its CLI, which janusd's HAProxy gate does. BIRD doesn't
 # sign its releases: this tarball (bird.nic.cz) matches FreeBSD ports'
 # pinned sha256 and size for the same version.
-BIRD_VERSION := 2.20.0
-BIRD_SHA256  := 71c7ed4a04b7b8335b2e659246a32078d6c3f12249c88254e165c4033b353190
+BIRD_VERSION := 2.20.1
+BIRD_SHA256  := 553dca02a9b324e3787b1d71334896d7f4afe00dad4c758c401a532bb3e86be2
 
 # Real Raspberry Pi 4/5 hardware follow-up (2026-09-29): the SBBR-
 # compliant (UEFI+ACPI) firmware image/rpi-uefi/assemble.sh bundles
