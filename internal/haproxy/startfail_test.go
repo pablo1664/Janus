@@ -39,8 +39,13 @@ frontend web
     http-request return status 200 content-type text/plain string %s
 `, m.StatsSocketPath, global, port, body)
 	}
+	// A new connection each time: what the frontend serves now. A
+	// kept-alive one left to the previous process answered "one" right
+	// after the reload to "three" now and then (#756) - that process
+	// still serves its own connections until its soft-stop closes them.
+	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}, Timeout: 2 * time.Second}
 	get := func() string {
-		resp, err := http.Get(fmt.Sprintf("http://127.0.0.1:%d/", port))
+		resp, err := client.Get(fmt.Sprintf("http://127.0.0.1:%d/", port))
 		if err != nil {
 			return err.Error()
 		}
