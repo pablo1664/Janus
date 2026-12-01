@@ -239,11 +239,12 @@ func TestReloadToAnotherPeerDoesntWait(t *testing.T) {
 // small values to the remote peers right away, over theirs. A remote
 // peer counting the same key meanwhile pushed its bump of the small
 // value back, over the lesson: the key reset for good on every member
-// (v2026.11.28's lab campaign; pkgs/haproxy/patches). With the patch, a
-// process pushes nothing before its resync is finished: b never sees
-// a's key below what it was before the reloads. a's table holds 50000
-// entries so that its lesson takes a while, and a's key k is hit on new
-// connections all through the reloads.
+// (v2026.11.28's lab campaign; pkgs/haproxy/patches, HAProxy's fix for
+// haproxy#3613). With the patch, a reloaded process pushes nothing
+// before its resync is finished: b never sees a's key below what it
+// was before the reloads. a's table holds 50000 entries so that its
+// lesson takes a while, and a's key k is hit on new connections all
+// through the reloads.
 func TestReloadPushesNothingBeforeItsLesson(t *testing.T) {
 	bin, _ := filepath.Abs("../../build/haproxy")
 	if _, err := os.Stat(bin); err != nil {
