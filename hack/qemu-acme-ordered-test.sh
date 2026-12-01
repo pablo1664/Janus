@@ -244,7 +244,13 @@ served() { curl -s -m 5 --cacert "$WORKDIR/pebble-root.pem" --resolve "$1:$P_443
 grep -q "/set-txt _acme-challenge.wild.test." "$WORKDIR/shim.log" || fail "DNS-01 never went through the Controller's provider"
 if grep -aq "letsencrypt: .*certificate .*: .*ordering it" "$LOG"; then fail "the node ordered a certificate itself"; fi
 grep -aq "a request made for the Controller to order" "$LOG" || fail "the node made no request for the Controller"
-grep -q "lets encrypt: node edge-ordered, certificate site: ordered and installed" "$WORKDIR/dash.log" || fail "the Controller's log doesn't say so"
+# The Controller logs it once the node's install call has returned, a
+# moment after the node shows the certificate valid.
+deadline=$((SECONDS + 10))
+until grep -qF "lets encrypt: node edge-ordered, certificate site: ordered and installed" "$WORKDIR/dash.log"; do
+  [ "$SECONDS" -lt "$deadline" ] || fail "the Controller's log doesn't say so"
+  sleep 1
+done
 # The ordering's data holds the account key sealed, and no certificate's
 # key; the Controller's log never saw one either.
 [ -f "$WORKDIR/data/acme/state.json" ] || fail "no ordering state in the Controller's data"
