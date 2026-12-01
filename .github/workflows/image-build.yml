@@ -1094,8 +1094,9 @@ jobs:
   # serving, Version reporting what the image really runs - and for each
   # other kernel track, what the default one goes through in test-boot
   # and test-api: its config and built files current, the boot chain,
-  # the hardening sysctls, the firewall (nf_tables), an A/B update to
-  # and from it.
+  # the hardening sysctls, a kexec reboot (its first DHCP exchange was
+  # lost on the longterm kernel, #753), the firewall (nf_tables), an A/B
+  # update to and from it.
   test-variants:
     name: "Tests: HAProxy branches, kernel tracks"
     runs-on: [self-hosted, docker, janus]
@@ -1113,7 +1114,7 @@ jobs:
       - name: HAProxy 3.0 - SELinux enforcing, Version
         run: make qemu-selinux-test qemu-system-info-test SCHEMATIC=hack/testdata/schematic-haproxy-3.0.json
 
-      - name: The other kernel tracks - config, boot chain, hardening, SELinux, Version, firewall
+      - name: The other kernel tracks - config, boot chain, hardening, kexec, SELinux, Version, firewall
         run: |
           set -euo pipefail
           default="$(sed -n 's/^KERNEL_DEFAULT_TRACK *:= *//p' variants.mk)"
@@ -1123,6 +1124,7 @@ jobs:
             make qemu-boot-test KERNEL_TRACK="$t"
             ./kernel/check-track.sh "$t"
             make qemu-hardening-test qemu-network-test KERNEL_TRACK="$t"
+            make qemu-kexec-test KERNEL_TRACK="$t"
             printf '{"customization":{"kernel":"%s"}}' "$t" > "build/schematic-kernel-$t.json"
             make qemu-selinux-test qemu-system-info-test SCHEMATIC="build/schematic-kernel-$t.json"
             printf '{"customization":{"extensions":["nftables"],"kernel":"%s"}}' "$t" > "build/schematic-firewall-$t.json"

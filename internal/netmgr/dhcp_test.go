@@ -270,3 +270,30 @@ func rawToInstructions(t *testing.T, raw []bpf.RawInstruction) []bpf.Instruction
 	}
 	return out
 }
+
+// TestWaitCarrier: a lease's first DISCOVER waits for the interface's
+// carrier (#753), within carrierWait, and no longer than its context.
+func TestWaitCarrier(t *testing.T) {
+	defer func(p time.Duration) { carrierPoll = p }(carrierPoll)
+	carrierPoll = time.Millisecond
+	ctx := context.Background()
+
+	if d, ok := waitCarrier(ctx, func() bool { return true }, time.Second); !ok || d > 100*time.Millisecond {
+		t.Errorf("carrier already up: waited %s, up %v", d, ok)
+	}
+
+	polls := 0
+	if _, ok := waitCarrier(ctx, func() bool { polls++; return polls > 5 }, time.Second); !ok || polls != 6 {
+		t.Errorf("carrier up at the 6th look: up %v after %d looks", ok, polls)
+	}
+
+	if d, ok := waitCarrier(ctx, func() bool { return false }, 30*time.Millisecond); ok || d < 30*time.Millisecond {
+		t.Errorf("no carrier: waited %s, up %v - want false after the whole limit", d, ok)
+	}
+
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	if d, ok := waitCarrier(cancelled, func() bool { return false }, time.Minute); ok || d > time.Second {
+		t.Errorf("cancelled: waited %s, up %v - want false at once", d, ok)
+	}
+}
