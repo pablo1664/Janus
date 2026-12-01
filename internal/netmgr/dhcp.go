@@ -49,6 +49,12 @@ var (
 	// doubles it on each of dhcpTries.
 	dhcpTimeout = 2 * time.Second
 	dhcpTries   = 3
+	// carrierWait caps how long a lease's first DISCOVER waits for the
+	// interface's carrier, polled every carrierPoll; a wait from
+	// carrierLogged on is logged.
+	carrierWait   = 5 * time.Second
+	carrierPoll   = 10 * time.Millisecond
+	carrierLogged = 50 * time.Millisecond
 	// dhcpRetryMax caps the wait between two attempts at a lease.
 	dhcpRetryMax = 30 * time.Second
 	// dhcpRenewRetryMin and Max bound the wait between two renewal
@@ -307,11 +313,15 @@ func (t *packetTransport) client() (*nclient4.Client, string, error) {
 }
 
 func (t *packetTransport) acquire(ctx context.Context, requested netip.Addr) (*Lease, error) {
+	waited, up := waitCarrier(ctx, func() bool { return carrierUp(t.index) }, carrierWait)
 	c, name, err := t.client()
 	if err != nil {
 		return nil, err
 	}
 	defer c.Close()
+	if up && waited >= carrierLogged {
+		log.Printf("netmgr: %s: carrier up after %s", name, waited.Round(10*time.Millisecond))
+	}
 	ask := dhcpv4.WithRequestedOptions(dhcpOptions...)
 	discover := []dhcpv4.Modifier{ask}
 	if requested.Is4() {
@@ -320,6 +330,11 @@ func (t *packetTransport) acquire(ctx context.Context, requested netip.Addr) (*L
 	}
 	offer, err := c.DiscoverOffer(ctx, discover...)
 	if err != nil {
+		if !up {
+			// Said with the attempt's failure, which the client logs
+			// sparingly: an interface without a cable stays so.
+			return nil, fmt.Errorf("no carrier after %s: %w", waited.Round(10*time.Millisecond), err)
+		}
 		return nil, err
 	}
 	nl, err := c.RequestFromOffer(ctx, offer, ask)
@@ -480,6 +495,42 @@ func addrOf(l *Lease) (netip.Addr, bool) {
 		return netip.Addr{}, false
 	}
 	return p.Addr(), true
+}
+
+// waitCarrier waits until up() - the interface's carrier - or until ctx
+// ends or limit passes, and says how long it waited and whether the
+// carrier came.
+func waitCarrier(ctx context.Context, up func() bool, limit time.Duration) (time.Duration, bool) {
+	start := time.Now()
+	for {
+		if up() {
+			return time.Since(start), true
+		}
+		if time.Since(start) >= limit || !sleepCtx(ctx, carrierPoll) {
+			return time.Since(start), false
+		}
+	}
+}
+
+// carrierUp reports whether interface index has its carrier
+// (IFF_LOWER_UP), asked over rtnetlink - and that question is what lets
+// a first DISCOVER out (#753). A driver turning its carrier on only sets
+// the flag: the device's transmit queue is attached by the kernel's
+// link-watch work, later, and until then whatever is sent is dropped
+// without an error. RTM_GETLINK runs that pending work for the device
+// first (linkwatch_sync_dev, rtnetlink.c: "we can only TX if link watch
+// work has run"). On the longterm kernel, after a reboot, virtio-net's
+// link-watch work often came after janusd's first DISCOVER, which then
+// waited its whole dhcpTimeout for an answer: the lease came 2 s late.
+// sysfs' carrier file runs it too; SIOCGIFFLAGS doesn't - don't read the
+// flag that way. An interface it can't read counts as up: the DISCOVER
+// isn't held back for what can't be known.
+func carrierUp(index int) bool {
+	l, err := netlink.LinkByIndex(index)
+	if err != nil {
+		return true
+	}
+	return l.Attrs().RawFlags&unix.IFF_LOWER_UP != 0
 }
 
 // newTransport is how a client reaches its server - a var for tests.
