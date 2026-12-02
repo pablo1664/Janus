@@ -189,6 +189,16 @@ boot lists `MEMATTR=` and `INITRD=`, a kernel that disregards the
 first boot's tables after kexec says `(… unusable)` - and an update
 through the node page with "Reboot through kexec", the release's kernel
 starting the pre-release's: its time, slot and the new kernel's line.
+Since v2026.12.01-3 (#758, the first DHCP request after a reboot):
+the lab's nodes have static addresses, so two temporary machines made
+by the Controller with the management interface by DHCP (the lab
+router's server), one on the longterm kernel and one on the default
+track, are rebooted 13 times through the firmware and 13 times through
+kexec on the release, then again after their update; node 01 and the
+Controller's longterm machine three times each way. Each reboot is
+timed from the call to janusd answering, and janusd's lines of that
+boot read: `netmgr: hostname` to the `DHCP lease` line (a lost first
+request shows as a 2 s gap) and `boot: api listening`.
 Since v2026.11.08-2, the serial console of every one of those boots
 on node 02 is kept and read (`serlog`): kernel warnings, oops, "Unknown
 kernel command line parameter", AVC denials, the kernel parameters init
@@ -490,6 +500,7 @@ through `janusctl` along the way, its counts compared with the requests
 | Close reloads of a member | since v2026.11.28 (#701, #731): `wrk` with `Connection: close` and the string keys from the build box on the VIP and straight on node 01 (so it counts all along); both members' two tables read in parallel every ~0.35 s; node 01's HAProxy stopped and started (a fresh process - `service restart` is a reload), then 11 `haproxy reload` 3 s apart, the first 0 to 4 s after the start; or the same 11 reloads of a HAProxy running for minutes. On the release, then on the pre-release after the update in place | every fall of a key's count per member - a dip (back within 3 s) or a reset (it stays low) -, both members at once or not; the increments missing per table (`wrk`'s completed requests against what each table's sum gained, read before and after the load); janusd's lines about the tables and each reload's length; handovers, probes |
 | Both members counting the same keys | since v2026.11.29 (#701, #735): the close reloads above plus a keep-alive `wrk -t2 -c8` with the string keys straight on node 02 all along (active/active: node 02 serves the same keys, ~11,000 requests a second); first a run without any reload, as the control | the falls of each key on each member, dips and resets; the share of the requests each table's sum gained, against the control's (two members writing the same counter: the last write wins, so the tables gain well below the requests without any fault) |
 | The other HAProxy branches | since v2026.11.29: two temporary machines of the members' extensions with `"haproxy":"3.0"` (then `"3.2"`) - a member of another branch is refused by the lab's cluster - in a cluster of their own with the same tables; `Connection: close` load straight on the first, keep-alive straight on the second, 11 reloads of the first 3 s apart; a run without reloads first | as above, per branch |
+| A cold start | since v2026.12.01-3 (#755): HAProxy stopped on both members at once, then started on both at once (two fresh processes, neither with an old one to learn from); from the moment both starts returned, every 0.5 s for 8 s, a request with a new string key straight to each member; both members' string tables read every ~0.3 s. Three tries on the release, three on the pre-release | for each key, when it reached the other member after it was made |
 | A member that joins | since v2026.11.28 (#734): a temporary machine of the members' schematic (another is refused), keepalived on the VIP's instance at the lowest priority, added under the same load, the three nodes' tables read all along | the time; its janusd line at its first version (no wait: "the running process doesn't share …"); its first sample's keys and counts against the others'; the three tables at the end; probes, `wrk` |
 | Leaving and back at once | since v2026.11.28: that member removed, added again 5 s later, under the load | each call's time; whether its reload into the cluster's section waited; when its entry drain ended; its table back; its VRRP state every 0.4 s while drained and out (a departing member becoming master is what to look for), the router's MAC for the VIP and the anycast routes |
 | Deleted | | time; the nodes on their own - each with a ring of its own -, the lab's configuration put back |
@@ -2076,3 +2087,9 @@ ran:
   same reloads on a cluster of two temporary machines (no VIP: the
   load straight on each, keep-alive on B); `cluster-lab create` with
   `CLUSTER= MA= MB= AA= AB=` for such a cluster (v2026.11.29).
+- `rtime NAME NODE firmware|kexec [N]`: N reboots through the
+  campaign's `janusctl` context, each timed to janusd answering, with
+  that boot's `netmgr`/DHCP/`boot: api listening` lines; `new-machine`
+  with `MGMT_DHCP=1` for the DHCP machines; `cold NAME`: the cluster's
+  cold start; `rbench-short` with `TARGET=URL` (a node straight) and
+  runner 01 as its client - the laptop runner is retired (v2026.12.01-3).
