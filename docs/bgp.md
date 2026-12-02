@@ -64,6 +64,10 @@ protocol bgp upstream {
   it. A [dummy interface](network-configuration.md#interfaces) holds it
   when the physical one is in DHCP mode:
   `{"name": "vip0", "dummy": true, "mode": "ADDRESSING_MODE_STATIC", "addresses": ["192.0.2.100/32"]}`.
+  On a dummy, the anycast address is never taken for the node's main
+  address, where the exporters listen by default ([where they
+  listen](metrics.md#where-it-listens)); on the main interface, an IPv6
+  `/128` is, when that interface has no other global IPv6 address.
 - Without a `log` statement, janusd adds `log stderr all;` to the file
   BIRD reads (not to the one it saves), so BIRD's messages are its
   service's log: `janusctl system logs bird`.
