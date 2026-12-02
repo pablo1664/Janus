@@ -126,5 +126,9 @@ and network cards' drivers - they come back with a kernel of their own,
 whose images name the drivers it has. For
 `raspberry-pi`, first run `make rpi4-kernel-config-refresh
 kernel-built-files` and commit the result: the arm64 kernel config and
-its list of built files aren't refreshed while it's suspended. The next
-release publishes the target again; say so in its notes.
+its list of built files aren't refreshed while it's suspended. Also
+enable what the x86 tracks gained meanwhile and arm64 lacks: `CONFIG_DUMMY`
+(the network configuration's dummy interfaces, added 2026-12-02 - on
+arm64 one is accepted, then fails at apply: `create dummy: operation not
+supported`). The next release publishes the target again; say so in
+its notes.
