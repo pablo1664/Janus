@@ -6,7 +6,8 @@
 #     (`janusctl image seed-network`) applies from the first boot - the
 #     DHCP interface renamed by MAC, a static address on a second NIC, a
 #     VLAN on a third, a dummy holding anycast addresses next to the DHCP
-#     interface (the kernel's own dummy0 deleted), a hostname, and NTP
+#     interface (the dummy0 this -append's kernel makes deleted - the
+#     UKI's cmdline has dummy.numdummies=0), a hostname, and NTP
 #     over that VLAN;
 #   - VLAN and NTP for real: the third NIC is a QEMU socket netdev wired
 #     to hack/vlan-ntp-responder.py, which answers ARP and NTP only for

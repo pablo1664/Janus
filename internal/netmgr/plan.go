@@ -101,7 +101,8 @@ func buildPlan(cfg *janusv1alpha1.NetworkConfig, links []linkInfo, leases leaseS
 	// Nothing configured: DHCP, as the kernel's ip=dhcp did it - every
 	// physical interface asks, the first to get a lease keeps it, and
 	// the others go down. Nothing else is touched but VLANs and dummies
-	// (none exist unless a trial made them, or the kernel its dummy0).
+	// (none exist unless a trial made them, or a kernel booted without
+	// the UKI's dummy.numdummies=0 its dummy0).
 	if len(cfg.GetInterfaces()) == 0 {
 		for _, l := range links {
 			if l.kind == kindVLAN || l.kind == kindDummy {
