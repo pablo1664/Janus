@@ -61,7 +61,9 @@ protocol bgp upstream {
   added without duplicate address detection, so every node keeps it, and
   never used as the source of the node's own connections) with the
   [network configuration](network-configuration.md), and bind HAProxy to
-  it.
+  it. A [dummy interface](network-configuration.md#interfaces) holds it
+  when the physical one is in DHCP mode:
+  `{"name": "vip0", "dummy": true, "mode": "ADDRESSING_MODE_STATIC", "addresses": ["192.0.2.100/32"]}`.
 - Without a `log` statement, janusd adds `log stderr all;` to the file
   BIRD reads (not to the one it saves), so BIRD's messages are its
   service's log: `janusctl system logs bird`.
