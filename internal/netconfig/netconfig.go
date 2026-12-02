@@ -236,6 +236,10 @@ func Validate(cfg *janusv1alpha1.NetworkConfig) error {
 				fail("%s: an interface is either a VLAN or a dummy", where)
 			case ifc.GetMac() != "":
 				fail("%s: a dummy interface can't be matched by mac", where)
+			case ifc.GetMode() == janusv1alpha1.AddressingMode_ADDRESSING_MODE_DISABLED:
+				// Static or none, as documented: a dummy that's down
+				// holds nothing - left out of the list, it's deleted.
+				fail("%s: a dummy interface is static or none, never disabled - leave it out instead", where)
 			}
 			if ifc.GetGateway() != "" || ifc.GetGateway6() != "" {
 				fail("%s: a dummy interface has no gateway - it reaches no one", where)
@@ -281,6 +285,14 @@ func Validate(cfg *janusv1alpha1.NetworkConfig) error {
 				continue
 			case !p.Addr().IsGlobalUnicast(): // private ranges included
 				fail("%s: address %s isn't a unicast address", where, a)
+				continue
+			case ifc.GetDummy() && !p.IsSingleIP():
+				// A wider prefix gives the dummy a connected route to
+				// that whole network, where nothing answers: typed as
+				// 192.0.2.100/24 next to a LAN in 192.0.2.0/24, the
+				// node's LAN traffic would go into it. A trial reverts
+				// that; a configuration given at installation doesn't.
+				fail("%s: address %s - a dummy interface holds single addresses (/32, /128): a wider prefix would route that network into it", where, a)
 				continue
 			}
 			if other, ok := addrs[p.Addr()]; ok {

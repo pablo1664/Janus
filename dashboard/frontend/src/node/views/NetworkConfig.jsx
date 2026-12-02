@@ -349,7 +349,8 @@ function InterfaceEditor({ iface, onChange, onRemove, physical }) {
         <label className="field">
           <span>Mode</span>
           <select value={iface.mode} onChange={set('mode')}>
-            {MODES.filter((m) => !((iface.isVlan || iface.isDummy) && m.id === 'ADDRESSING_MODE_DHCP')).map((m) => (
+            {/* A VLAN has no DHCP; a dummy is static or none (the node refuses the rest). */}
+            {MODES.filter((m) => !((iface.isVlan || iface.isDummy) && m.id === 'ADDRESSING_MODE_DHCP') && !(iface.isDummy && m.id === 'ADDRESSING_MODE_DISABLED')).map((m) => (
               <option key={m.id} value={m.id}>
                 {m.label}
               </option>
@@ -359,7 +360,7 @@ function InterfaceEditor({ iface, onChange, onRemove, physical }) {
       </div>
       {staticMode && iface.isDummy && (
         <label className="field">
-          <span>Addresses (CIDR, one per line)</span>
+          <span>Addresses (/32 or /128, one per line)</span>
           <textarea className="mono" rows={2} value={iface.addresses} placeholder="192.0.2.100/32" onChange={set('addresses')} />
         </label>
       )}
@@ -482,7 +483,13 @@ function Editor({ loaded, status, onApplied, onResult, canApply }) {
         isDummy: i.kind === 'dummy',
         vlanParent: i.vlan_parent || '',
         vlanId: i.vlan_id ? String(i.vlan_id) : '',
-        mode: i.dhcp ? 'ADDRESSING_MODE_DHCP' : i.up && (i.addresses || []).some((a) => !a.startsWith('fe80')) ? 'ADDRESSING_MODE_STATIC' : i.up ? 'ADDRESSING_MODE_NONE' : 'ADDRESSING_MODE_DISABLED',
+        mode: i.dhcp
+          ? 'ADDRESSING_MODE_DHCP'
+          : (i.up || i.kind === 'dummy') && (i.addresses || []).some((a) => !a.startsWith('fe80'))
+            ? 'ADDRESSING_MODE_STATIC'
+            : i.up || i.kind === 'dummy' // a dummy is never disabled: static or none
+              ? 'ADDRESSING_MODE_NONE'
+              : 'ADDRESSING_MODE_DISABLED',
         addresses: i.dhcp ? '' : (i.addresses || []).filter((a) => !a.startsWith('fe80')).join('\n'),
         gateway: '',
         gateway6: '',

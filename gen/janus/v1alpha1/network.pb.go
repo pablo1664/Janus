@@ -370,7 +370,7 @@ type NetworkInterface struct {
 	// A dummy interface, created by the node: a place for addresses that
 	// belong to no link - an anycast address BGP announces, while the
 	// physical interface stays in DHCP mode. Static or none mode only,
-	// without gateways.
+	// single addresses (/32, /128), without gateways.
 	Dummy         bool `protobuf:"varint,10,opt,name=dummy,proto3" json:"dummy,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

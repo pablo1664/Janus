@@ -51,8 +51,10 @@ in this exact format.
   brought up without an address.
 - **`dummy`** - `true` creates a dummy interface: a place for addresses
   no link holds, typically the anycast address [BGP](bgp.md) announces,
-  while the physical interface stays in DHCP mode. Static (`/32`,
-  `/128`) or `NONE` mode only, no `gateway`, no `mac`; as many as needed.
+  while the physical interface stays in DHCP mode. Static or `NONE`
+  mode only, no `gateway`, no `mac`; as many as needed. Single addresses
+  only (`/32`, `/128`): a wider prefix would give the dummy a route to
+  that whole network, where nothing answers.
 - **`mode`**:
   - `ADDRESSING_MODE_DHCP` (the default) - an address from a DHCP
     server, renewed for as long as the node runs ([DHCP](#dhcp-is-the-kernels-for-now)).
